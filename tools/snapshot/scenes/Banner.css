@@ -1,3 +1,5 @@
+@import "Island.css";
+
 /* Floating panels as ChimpMonk's editor draws them: the elevated surface, a third opaque, over a blur of what is behind. The dock is nearly as clear, its blur saturated so the accent light under the car tints it. */
 .dash-glass {
 	background: color-mix(in srgb, var(--surface-elevated) 30%, transparent);
@@ -56,16 +58,6 @@
 
 .dash-play { color: var(--surface); background: var(--text-primary); border-radius: 9999px; }
 
-/* The island hanging from the top edge, black in both themes as a phone's is; its shoulders flare into the edge. */
-/* Its shadow falls at least as far as it blurs, as Blinc's notch dropdown's does, so none rises beside the shoulders. */
-.dash-island { background: #0b0d10; color: #f5f7fa; box-shadow: 0 12px 12px -6px rgba(0, 0, 0, 0.28); }
-.island-dim { color: rgba(245, 247, 250, 0.62); }
-.island-accent { color: #7cc4ff; }
-.island-sep { background: rgba(255, 255, 255, 0.16); }
-.island-item { border-radius: 9999px; }
-.island-badge { color: #7cc4ff; background: rgba(124, 196, 255, 0.16); border-radius: var(--radius-lg); corner-shape: squircle; }
-.island-sun { color: #fbbf24; }
-.island-play { color: #0b0d10; background: #f5f7fa; border-radius: 9999px; }
 .warn { color: #f59e0b; }
 .dash-row { border-radius: var(--radius-lg); corner-shape: squircle; }
 .dash-row:first-child { background: color-mix(in srgb, var(--surface-elevated) 50%, transparent); }
