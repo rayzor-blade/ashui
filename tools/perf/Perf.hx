@@ -15,8 +15,11 @@ import gpu.GpuTextureViewDescriptor;
 
 /**
 	Per-frame cost of fixed scenes, drawn offscreen with a fixed 60 Hz clock.
-	`PERF_SCENE` picks one of `redraw`, `spinners`, `cards`, `scroll`, `lines`;
-	`PERF_FRAMES` the frames measured (300). Prints one `perf` line with the
+	`PERF_SCENE` picks one of `redraw`, `spinners`, `cards`, `fades`, `scroll`, `lines`;
+	`PERF_FRAMES` the frames measured (300), `PERF_CARDS` the cards of
+	`cards` (200), `PERF_SYNC` how many frames are drawn before the GPU is
+	waited for (2, about what a window holds; more piles up unfinished frames
+	and inflates the footprint), `PERF_FOOTPRINT=1` adds footprint's table. Prints one `perf` line with the
 	median and 95th percentile milliseconds of each stage, the process CPU
 	time and Haxe allocation per frame, and the footprint. Run it through
 	tools/perf/run.sh.
@@ -58,6 +61,9 @@ class Perf {
 		function moving(i:Int):Element
 			return <div opacity={Keyframes.pulse()} transform={Keyframes.pingScale()} class="bg-surface-elevated rounded-lg p-2" width={52} height={30}><text class="text-xs">${"C" + i}</text></div>;
 
+		function fading(i:Int):Element
+			return <div opacity={Keyframes.pulse()} class="bg-surface-elevated rounded-lg p-2" width={52} height={30}><text class="text-xs">${"C" + i}</text></div>;
+
 		function spinner():Element
 			return <div transform={Keyframes.spin()} class="bg-primary rounded-md" width={28} height={28}></div>;
 
@@ -81,6 +87,7 @@ class Perf {
 			case "redraw": () -> <div class="bg-background p-4 flex-row flex-wrap gap-2" width={WIDTH} height={HEIGHT}>${[for (i in 0...200) card(i)]}</div>;
 			case "spinners": () -> <div class="bg-background p-4 flex-row flex-wrap gap-2" width={WIDTH} height={HEIGHT}>${[for (i in 0...3) spinner()]}${[for (i in 0...100) card(i)]}</div>;
 			case "cards": () -> <div class="bg-background p-4 flex-row flex-wrap gap-2" width={WIDTH} height={HEIGHT}>${[for (i in 0...Std.parseInt(env("PERF_CARDS", "200"))) moving(i)]}</div>;
+			case "fades": () -> <div class="bg-background p-4 flex-row flex-wrap gap-2" width={WIDTH} height={HEIGHT}>${[for (i in 0...200) fading(i)]}</div>;
 			case "scroll": () -> <div class="bg-background p-4" width={WIDTH} height={HEIGHT}><div ref={pane} height={760} width={1160} class="flex-col overflow-y-auto">${[for (i in 0...2000) row(i)]}</div></div>;
 			case "lines": () -> <div class="bg-background p-4" width={WIDTH} height={HEIGHT}><canvas width={1160} height={760} draw={lines} /></div>;
 			default: throw 'unknown PERF_SCENE $scene';
@@ -127,12 +134,13 @@ class Perf {
 				allocated += hl.Gc.stats().totalAllocated - a0;
 			}
 			// Reading one pixel back, outside the timed part, keeps the GPU's queue from growing without bound.
-			if (frame % 30 == 0)
+			if (frame % Std.parseInt(env("PERF_SYNC", "2")) == 0)
 				offscreen.readRgba8(texture, 1, 1);
 			if (frame == WARMUP)
 				first = offscreen.readRgba8(texture, WIDTH * SCALE, HEIGHT * SCALE);
 		}
 		var last = offscreen.readRgba8(texture, WIDTH * SCALE, HEIGHT * SCALE);
+		if (env("PERF_FOOTPRINT", "") != "") Sys.command("sh", ["-c", "footprint -p $PPID | head -30 >&2"]);
 
 		var out = [];
 		for (i in 0...names.length) {
