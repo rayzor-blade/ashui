@@ -1,7 +1,7 @@
 /* The classes Island.hx uses. Banner.css imports this file, and beside Island.hx it lets that file be checked alone. */
 
 /* The island hangs from the top edge. It is black in both themes, like the Dynamic Island on a phone, and its shoulders flare into the edge. */
-/* Its shadow falls at least as far as it blurs, as Blinc's notch dropdown's does, so none rises beside the shoulders. */
+/* Its shadow is offset downward by at least its blur radius, as in Blinc's notch dropdown, so no shadow rises beside the shoulders. */
 .dash-island { background: #0b0d10; color: #f5f7fa; box-shadow: 0 12px 12px -6px rgba(0, 0, 0, 0.28); }
 .island-dim { color: rgba(245, 247, 250, 0.62); }
 .island-accent { color: #7cc4ff; }
