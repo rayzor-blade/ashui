@@ -90,6 +90,7 @@ ${kv%%=*} = \"${kv#*=}\"" ;;
 done <<LIBS
 $(haxelib path tink_hxx 2>/dev/null)
 LIBS
+[ -n "$tink_cp" ] || { echo "run-rayzor.sh: \`haxelib path tink_hxx\` gave no class path; put haxelib on PATH and install tink_hxx" >&2; exit 2; }
 
 extra_cp=""
 [ -n "$RAYZOR_EXTRA_CP" ] && extra_cp="\"$RAYZOR_EXTRA_CP\", "
