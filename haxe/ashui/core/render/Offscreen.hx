@@ -100,6 +100,21 @@ class Offscreen {
 	inline function set_damage(v:Bool):Bool
 		return renderer.damage = v;
 
+	/** Whether layer groups share passes (see `Renderer.batchLayers`). **/
+	public var batchLayers(get, set):Bool;
+
+	inline function get_batchLayers():Bool
+		return renderer.batchLayers;
+
+	inline function set_batchLayers(v:Bool):Bool
+		return renderer.batchLayers = v;
+
+	/** The groups the last frame drew in shared passes (see `Renderer.sharedLayers`). **/
+	public var sharedLayers(get, never):Int;
+
+	inline function get_sharedLayers():Int
+		return renderer.sharedLayers;
+
 	/** Whether only the rows of the records that changed are sent to the GPU each frame (see `Renderer.diffUpload`). **/
 	public var diffUpload(get, set):Bool;
 

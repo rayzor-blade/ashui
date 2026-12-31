@@ -152,6 +152,11 @@ render)
 		--macro 'ashui.core.render.UiFramework.register()' \
 		--class-path fixtures/render -main DamageScrollPixels -hl bin/damage-scroll-pixels.hl
 	run damage-scroll-pixels.hl
+	# Layer groups drawn in shared passes match each drawn in its own (git-bug cc056ec).
+	$haxe_ui --class-path ../../hlwgpu/haxe --class-path ../../ash/haxelib/ash-future \
+		--macro 'ashui.core.render.UiFramework.register()' \
+		--class-path fixtures/render -main LayerBatchPixels -hl bin/layer-batch-pixels.hl
+	run layer-batch-pixels.hl
 	# Opt-in scroll images release/reload pixels and reclaim atlas capacity without changing shared images.
 	$haxe_ui --class-path ../../hlwgpu/haxe --class-path ../../ash/haxelib/ash-future \
 		--macro 'ashui.core.render.UiFramework.register()' \

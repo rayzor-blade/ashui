@@ -32,6 +32,16 @@ import gpu.GpuTextureView;
 import gpu.PrimitiveTopology;
 import gpu.TextureFormat;
 
+private typedef LayerGroup = {
+	var begin:Int;
+	var end:Int;
+	var x0:Int;
+	var y0:Int;
+	var x1:Int;
+	var y1:Int;
+	var round:Int;
+}
+
 /**
 	Renders a `DisplayList` on the GPU. Usually created by `Offscreen`,
 	which also supplies rendering for `WindowedApp`.
@@ -374,6 +384,12 @@ class Renderer {
 	/** Whether a frame like the last but for a part of it is drawn as that part; `ASHUI_DAMAGE=0` turns it off, for comparing. **/
 	public var damage = Sys.getEnv("ASHUI_DAMAGE") != "0";
 
+	/** Whether layer groups share passes; `ASHUI_LAYER_BATCH=0` gives each its own, for comparing. **/
+	public var batchLayers = Sys.getEnv("ASHUI_LAYER_BATCH") != "0";
+
+	/** The layer groups the last frame drew in passes shared with others. **/
+	public var sharedLayers(default, null) = 0;
+
 	/** The layers the last frame drew, each a render pass over a texture of the window's size: a group at some opacity over more than one painted node, a filter, a mask. **/
 	public var layerRecords(default, null) = 0;
 
@@ -639,6 +655,7 @@ class Renderer {
 		queue.writeBuffer(frame, 0, frameBytes, frameBytes.length);
 		var offscreen = false, hasText = false, hasImages = false;
 		layerRecords = 0;
+		sharedLayers = 0;
 		for (i in 0...list.count)
 			switch list.kind(i) {
 				case DisplayList.PRIM_LAYER_BEGIN:
@@ -763,6 +780,12 @@ class Renderer {
 					continue;
 				}
 				if (kind == DisplayList.PRIM_LAYER_BEGIN) {
+					var groups = batchLayers && visible == null && region == null ? layerRun(list, start, width, layerWidth, layerHeight) : null;
+					if (groups != null && groups.length > 1) {
+						drawLayerRun(encoder, list, groups, depth == 0 ? base : layers[depth - 1].view, depth + 1, layerWidth, layerHeight);
+						start = groups[groups.length - 1].end + 1;
+						continue;
+					}
 					// What follows draws into a cleared layer, until its composite record.
 					encoder.renderEnd();
 					depth++;
@@ -798,25 +821,7 @@ class Renderer {
 					}
 					depth--;
 					beginPass(encoder, depth == 0 ? base : layers[depth - 1].view, false, 0, 0, 0, 0);
-					if (shadowGroup == null) {
-						// An opacity/mask-only layer still needs the declared binding, not a full-size shadow.
-						if (shadow == null)
-							reserveShadow(1, 1);
-						var bindings = new GpuBindings();
-						bindings.texture(shadow.view);
-						bindings.sampler(glyphSampler);
-						shadowGroup = device.bindGroup(layerPass.pipeline, LayerShader.TEXTURE_shadow_GROUP, bindings);
-						bindings.destroy();
-					}
-					if (blurred && rowsGroup == null)
-						rowsGroup = layerGroup(layerPass, LayerShader.FRAME_GROUP, rows.view);
-					if (!blurred && inner.group == null)
-						inner.group = layerGroup(layerPass, LayerShader.FRAME_GROUP, inner.view);
-					encoder.renderSetPipeline(layerPass.pipeline);
-					encoder.renderSetBindGroup(LayerShader.FRAME_GROUP, blurred ? rowsGroup : inner.group);
-					encoder.renderSetBindGroup(LayerShader.TEXTURE_shadow_GROUP, shadowGroup);
-					encoder.renderSetBindGroup(LayerShader.TEXTURE_records_GROUP, layerPass.records);
-					encoder.renderDrawRange(6, 1, 0, start);
+					composite(encoder, inner, blurred, start);
 					start++;
 					continue;
 				}
@@ -828,14 +833,115 @@ class Renderer {
 				var end = start + 1;
 				while (end < list.count && list.kind(end) == kind && (visible == null || visible[end]))
 					end++;
-				drawRun(encoder, switch kind {
-					case DisplayList.PRIM_SHADOW: shadows;
-					case DisplayList.PRIM_TEXT: text;
-					case DisplayList.PRIM_IMAGE: images;
-					default: boxes;
-				}, start, end - start);
+				drawKind(encoder, kind, start, end - start);
 				start = end;
 			}
+		}
+	}
+
+	function drawKind(encoder:GpuEncoder, kind:Int, first:Int, count:Int):Void {
+		drawRun(encoder, switch kind {
+			case DisplayList.PRIM_SHADOW: shadows;
+			case DisplayList.PRIM_TEXT: text;
+			case DisplayList.PRIM_IMAGE: images;
+			default: boxes;
+		}, first, count);
+	}
+
+	/** Draws the layer `inner` over the pass begun, as the `PRIM_LAYER` record at `at` says. **/
+	function composite(encoder:GpuEncoder, inner:Layer, blurred:Bool, at:Int):Void {
+		if (shadowGroup == null) {
+			// An opacity/mask-only layer still needs the declared binding, not a full-size shadow.
+			if (shadow == null)
+				reserveShadow(1, 1);
+			var bindings = new GpuBindings();
+			bindings.texture(shadow.view);
+			bindings.sampler(glyphSampler);
+			shadowGroup = device.bindGroup(layerPass.pipeline, LayerShader.TEXTURE_shadow_GROUP, bindings);
+			bindings.destroy();
+		}
+		if (blurred && rowsGroup == null)
+			rowsGroup = layerGroup(layerPass, LayerShader.FRAME_GROUP, rows.view);
+		if (!blurred && inner.group == null)
+			inner.group = layerGroup(layerPass, LayerShader.FRAME_GROUP, inner.view);
+		encoder.renderSetPipeline(layerPass.pipeline);
+		encoder.renderSetBindGroup(LayerShader.FRAME_GROUP, blurred ? rowsGroup : inner.group);
+		encoder.renderSetBindGroup(LayerShader.TEXTURE_shadow_GROUP, shadowGroup);
+		encoder.renderSetBindGroup(LayerShader.TEXTURE_records_GROUP, layerPass.records);
+		encoder.renderDrawRange(6, 1, 0, at);
+	}
+
+	/**
+		The layer groups that follow one another from the begin record at `from`, each with the target pixels it is
+		composited over and the round it is drawn in: one after every earlier group whose pixels overlap its own.
+		A group with a blur, a drop shadow, a canvas, a backdrop or a layer of its own ends the run.
+	**/
+	function layerRun(list:DisplayList, from:Int, width:Int, targetWidth:Int, targetHeight:Int):Array<LayerGroup> {
+		var groups:Array<LayerGroup> = [];
+		var ratio = targetWidth / width;
+		var at = from;
+		while (at < list.count && list.kind(at) == DisplayList.PRIM_LAYER_BEGIN) {
+			var end = at + 1;
+			while (end < list.count) {
+				var kind = list.kind(end);
+				if (kind == DisplayList.PRIM_LAYER || kind == DisplayList.PRIM_LAYER_BEGIN || kind == DisplayList.PRIM_BACKDROP
+					|| kind == DisplayList.PRIM_CANVAS)
+					break;
+				end++;
+			}
+			if (end >= list.count || list.kind(end) != DisplayList.PRIM_LAYER || list.get(end, BLUR_FIELD) > 0 || list.get(end, SHADOW_ALPHA_FIELD) > 0)
+				break;
+			var box = recordBox(list.bytes, end, ratio);
+			var group = {
+				begin: at,
+				end: end,
+				x0: Std.int(Math.max(0, Math.floor(box[0]))),
+				y0: Std.int(Math.max(0, Math.floor(box[1]))),
+				x1: Std.int(Math.min(targetWidth, Math.ceil(box[2]))),
+				y1: Std.int(Math.min(targetHeight, Math.ceil(box[3]))),
+				round: 0
+			};
+			for (other in groups)
+				if (other.round >= group.round && group.x0 < other.x1 && other.x0 < group.x1 && group.y0 < other.y1 && other.y0 < group.y1)
+					group.round = other.round + 1;
+			groups.push(group);
+			at = end + 1;
+		}
+		return groups;
+	}
+
+	/**
+		Draws `groups` with two passes a round in place of two a group: each round draws its groups' content into the
+		one layer at `depth`, each inside its own pixels, then composites them over `under`, whose pass is left begun.
+	**/
+	function drawLayerRun(encoder:GpuEncoder, list:DisplayList, groups:Array<LayerGroup>, under:GpuTextureView, depth:Int, width:Int, height:Int):Void {
+		sharedLayers += groups.length;
+		var inner = layerAt(depth, width, height);
+		var rounds = 0;
+		for (group in groups)
+			if (group.round >= rounds)
+				rounds = group.round + 1;
+		for (round in 0...rounds) {
+			encoder.renderEnd();
+			beginPass(encoder, inner.view, true, 0, 0, 0, 0);
+			for (group in groups) {
+				if (group.round != round || group.x1 <= group.x0 || group.y1 <= group.y0)
+					continue;
+				encoder.renderSetScissorRect(group.x0, group.y0, group.x1 - group.x0, group.y1 - group.y0);
+				var start = group.begin + 1;
+				while (start < group.end) {
+					var kind = list.kind(start), end = start + 1;
+					while (end < group.end && list.kind(end) == kind)
+						end++;
+					drawKind(encoder, kind, start, end - start);
+					start = end;
+				}
+			}
+			encoder.renderEnd();
+			beginPass(encoder, under, false, 0, 0, 0, 0);
+			for (group in groups)
+				if (group.round == round)
+					composite(encoder, inner, false, group.end);
 		}
 	}
 
